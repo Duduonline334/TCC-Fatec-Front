@@ -55,13 +55,29 @@ function Chart({
 }) {
   const chronological = [...rows].reverse();
   const recent = period === "recent";
-  const values = chronological.map((r) => Number(r[field])),
-    lo = Math.min(...values),
-    hi = Math.max(...values);
-  const points = values.map((v, i) => [
-    4 + (292 * (recent ? i : slot(chronological[i].date, period))) / Math.max(1, lastSlot),
-    hi === lo ? 40 : 76 - (72 * (v - lo)) / (hi - lo),
-  ]);
+  const values = chronological.map((row) => Number(row[field]));
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  const points = chronological.map((row, index) => {
+    const position = recent ? index : slot(row.date, period);
+    return {
+      key: row.id ?? row.date,
+      position,
+      x: 4 + (292 * position) / Math.max(1, lastSlot),
+      y: hi === lo ? 40 : 76 - (72 * (values[index] - lo)) / (hi - lo),
+    };
+  });
+  const segments: (typeof points)[] = [];
+  const gaps: { from: (typeof points)[number]; to: (typeof points)[number] }[] = [];
+  for (const [index, point] of points.entries()) {
+    const previous = points[index - 1];
+    if (!previous || point.position - previous.position > 1) {
+      segments.push([]);
+      if (previous) gaps.push({ from: previous, to: point });
+    }
+    segments[segments.length - 1].push(point);
+  }
+  const markers = recent ? points.slice(-1) : points;
   return (
     <figure className={field === "value_temp" ? "temperature" : "humidity"}>
       <figcaption>
@@ -72,19 +88,18 @@ function Chart({
         role="img"
         aria-label={label + (recent ? " por ordem de coleta" : period === "day" ? " por hora" : " por dia")}
       >
-        {recent ? (
-          <>
-            <polyline points={points.map(p => p.join(",")).join(" ")} fill="none" stroke="currentColor" strokeWidth="2" />
-            <circle cx={points.at(-1)?.[0]} cy={points.at(-1)?.[1]} r="3" />
-          </>
-        ) : points.map(([x, y], i) => {
-          const previous = points[i - 1];
-          const adjacent = previous && slot(chronological[i].date, period) - slot(chronological[i - 1].date, period) === 1;
-          return <g key={chronological[i].id ?? chronological[i].date}>
-            {adjacent && <line x1={previous[0]} y1={previous[1]} x2={x} y2={y} stroke="currentColor" strokeWidth="2" />}
-            <circle cx={x} cy={y} r="2.5" />
-          </g>;
-        })}
+        {segments.map((segment) => segment.length > 1 && (
+          <polyline key={segment[0].key}
+            points={segment.map(({ x, y }) => `${x},${y}`).join(" ")}
+            fill="none" stroke="currentColor" strokeWidth="2" />
+        ))}
+        {gaps.map(({ from, to }) => (
+          <line key={to.key} x1={from.x} y1={from.y} x2={to.x} y2={to.y}
+            stroke="currentColor" strokeWidth="2" strokeDasharray="4 4" />
+        ))}
+        {markers.map(({ key, x, y }) => (
+          <circle key={key} cx={x} cy={y} r={recent ? 3 : 2.5} />
+        ))}
       </svg>
       {!recent && <div className="history-axis" aria-hidden="true">
         {[...new Set([0, Math.round(lastSlot / 2), lastSlot])].map(i => <span key={i}>{slotLabel(i, period)}</span>)}
@@ -238,7 +253,12 @@ function Detail({ sensor: s, onSave }: { sensor: Sensor; onSave: () => void }) {
         </div>
         {period === "recent" ? (
           <p>{rows[0]?.date && ("Última coleta: " + new Date(rows[0].date).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }))}</p>
-        ) : <p>{period === "day" ? "Médias por hora" : "Médias por dia"} · horário de Brasília</p>}
+        ) : (
+          <p>
+            {period === "day" ? "Médias por hora" : "Médias por dia"} · horário de Brasília.
+            Trechos tracejados indicam intervalos sem medições.
+          </p>
+        )}
         <p role="status">{historyMsg}</p>
         {!!rows.length && (
           <>
